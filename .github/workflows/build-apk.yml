@@ -1,49 +1,39 @@
 name: Build VescDash APK
-
 on:
   workflow_dispatch:
   push:
     branches: [main]
-
 permissions:
   contents: read
-
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      ANDROID_HOME: /usr/local/lib/android/sdk
-      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@v4
-      - name: Inspect uploaded newer project archive
-        run: |
-          curl -L --fail https://raw.githubusercontent.com/UnderDev778/VescDash/main/enhance-vescdash-app-functionality.zip -o /tmp/new-project.zip
-          echo "=== ARCHIVE CONTENTS ==="
-          unzip -l /tmp/new-project.zip
-          mkdir -p /tmp/new-project
-          unzip -q /tmp/new-project.zip -d /tmp/new-project
-          echo "=== EXTRACTED FILE TREE ==="
-          find /tmp/new-project -maxdepth 5 -type f | sort
-          echo "=== PROJECT BUILD FILES ==="
-          find /tmp/new-project -type f \( -name 'settings.gradle' -o -name 'settings.gradle.kts' -o -name 'build.gradle' -o -name 'build.gradle.kts' -o -name 'gradle.properties' -o -name 'AndroidManifest.xml' \) -print
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Install Android SDK packages
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Extract and locate Android project
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
-      - name: Install Gradle 8.9
+          mkdir -p "$RUNNER_TEMP/new-project"
+          unzip -q enhance-vescdash-app-functionality.zip -d "$RUNNER_TEMP/new-project"
+          find "$RUNNER_TEMP/new-project" -maxdepth 6 -type f | head -150
+          mapfile -t roots < <(find "$RUNNER_TEMP/new-project" -name settings.gradle.kts -o -name settings.gradle)
+          if [ "${#roots[@]}" -ne 1 ]; then
+            echo "Expected exactly one Android project; found ${#roots[@]}"
+            exit 1
+          fi
+          echo "PROJECT_DIR=$(dirname "${roots[0]}")" >> "$GITHUB_ENV"
+      - name: Build new project
         run: |
-          curl -L --fail https://services.gradle.org/distributions/gradle-8.9-bin.zip -o /tmp/gradle.zip
-          unzip -q /tmp/gradle.zip -d /tmp
-      - name: Build current repository project
-        run: |
-          /tmp/gradle-8.9/bin/gradle :app:assembleDebug --stacktrace
+          cd "$PROJECT_DIR"
+          gradle assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: VescDash-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: VescDash-new-debug
+          path: ${{ env.PROJECT_DIR }}/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
