@@ -1,4 +1,4 @@
-# Xiaomi M365 · RT Data
+# VescDash
 
 Independent read-only instrument viewer for Android 8.0+ (API 26 through target 35). Native Kotlin, Compose Canvas, bounded graphs, scanner, settings, four swipe pages, persistent trips and deterministic demo. Not affiliated with Xiaomi, VESC or ScooterHacking. No control, configuration, firmware or authentication functions. No hardware is certified by this project.
 
