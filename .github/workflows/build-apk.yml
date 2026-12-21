@@ -16,6 +16,17 @@ jobs:
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@v4
+      - name: Inspect uploaded newer project archive
+        run: |
+          curl -L --fail https://raw.githubusercontent.com/UnderDev778/VescDash/main/enhance-vescdash-app-functionality.zip -o /tmp/new-project.zip
+          echo "=== ARCHIVE CONTENTS ==="
+          unzip -l /tmp/new-project.zip
+          mkdir -p /tmp/new-project
+          unzip -q /tmp/new-project.zip -d /tmp/new-project
+          echo "=== EXTRACTED FILE TREE ==="
+          find /tmp/new-project -maxdepth 5 -type f | sort
+          echo "=== PROJECT BUILD FILES ==="
+          find /tmp/new-project -type f \( -name 'settings.gradle' -o -name 'settings.gradle.kts' -o -name 'build.gradle' -o -name 'build.gradle.kts' -o -name 'gradle.properties' -o -name 'AndroidManifest.xml' \) -print
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -28,7 +39,7 @@ jobs:
         run: |
           curl -L --fail https://services.gradle.org/distributions/gradle-8.9-bin.zip -o /tmp/gradle.zip
           unzip -q /tmp/gradle.zip -d /tmp
-      - name: Build debug APK
+      - name: Build current repository project
         run: |
           /tmp/gradle-8.9/bin/gradle :app:assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
