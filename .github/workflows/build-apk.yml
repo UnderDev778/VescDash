@@ -24,10 +24,13 @@ jobs:
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+      - name: Install Gradle 8.9
+        run: |
+          curl -L --fail https://services.gradle.org/distributions/gradle-8.9-bin.zip -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /tmp
       - name: Build debug APK
         run: |
-          chmod +x gradlew
-          ./gradlew :app:assembleDebug --stacktrace
+          /tmp/gradle-8.9/bin/gradle :app:assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: VescDash-debug
