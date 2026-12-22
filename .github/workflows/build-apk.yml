@@ -4,12 +4,30 @@ on:
   push:
     branches: [main]
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Replace legacy project with uploaded source
+        run: |
+          if [ -f enhance-vescdash-app-functionality.zip ]; then
+            cp enhance-vescdash-app-functionality.zip "$RUNNER_TEMP/source.zip"
+            cp .github/workflows/build-apk.yml "$RUNNER_TEMP/workflow.yml"
+            mkdir "$RUNNER_TEMP/source"
+            unzip -q "$RUNNER_TEMP/source.zip" -d "$RUNNER_TEMP/source"
+            test -f "$RUNNER_TEMP/source/app/build.gradle.kts"
+            test -f "$RUNNER_TEMP/source/settings.gradle.kts"
+            git rm -r -- .
+            cp -a "$RUNNER_TEMP/source/." .
+            cp "$RUNNER_TEMP/workflow.yml" .github/workflows/build-apk.yml
+            git add -A
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Replace legacy project with extracted VescDash source"
+            git push
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -17,23 +35,22 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Extract and locate Android project
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build dashboard
         run: |
-          mkdir -p "$RUNNER_TEMP/new-project"
-          unzip -q enhance-vescdash-app-functionality.zip -d "$RUNNER_TEMP/new-project"
-          find "$RUNNER_TEMP/new-project" -maxdepth 6 -type f | head -150
-          mapfile -t roots < <(find "$RUNNER_TEMP/new-project" -name settings.gradle.kts -o -name settings.gradle)
-          if [ "${#roots[@]}" -ne 1 ]; then
-            echo "Expected exactly one Android project; found ${#roots[@]}"
-            exit 1
-          fi
-          echo "PROJECT_DIR=$(dirname "${roots[0]}")" >> "$GITHUB_ENV"
-      - name: Build new project
-        run: |
-          cd "$PROJECT_DIR"
-          gradle assembleDebug --stacktrace
+          npm ci
+          node tests/protocol.mjs
+          npx tsc --noEmit
+          python3 package-source.py
+          npm run build
+          mkdir -p app/src/main/assets
+          cp dist/index.html app/src/main/assets/
+      - name: Build APK
+        run: gradle :app:assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: VescDash-new-debug
-          path: ${{ env.PROJECT_DIR }}/**/build/outputs/apk/debug/*.apk
+          name: VescDash-debug
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
