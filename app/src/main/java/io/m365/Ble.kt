@@ -7,8 +7,7 @@ import android.bluetooth.*
 import android.bluetooth.le.*
 import android.content.Context
 import android.os.*
-import io.m365.protocol.*
-import io.m365.protocol.ScooterRegisterMap as R
+import android.util.Base64
 import java.util.UUID
 
 val permissions
@@ -25,42 +24,26 @@ data class Device(val address: String, val name: String, val signal: Int)
 
 const val IDLE = "Disconnected — Tap to scan"
 
-interface Transport {
-    fun scan()
-
-    fun connect(d: Device, plaintext: Boolean)
-
-    fun stop()
-}
-
 @SuppressLint("MissingPermission")
 class Ble(
     private val context: Context,
-    private val status: (String) -> Unit,
+    private val emit: (String,String) -> Unit,
     private val found: (List<Device>) -> Unit,
-    private val receive: (Sensors?) -> Unit,
-    private val log: (ByteArray) -> Unit,
-    private val rate: () -> Int,
-) : Transport {
+) {
+    private fun status(text:String) = emit("status",text)
     private val adapter
         get() = context.getSystemService(BluetoothManager::class.java)?.adapter
 
     private val h = Handler(Looper.getMainLooper())
     private val deadline = Handler(Looper.getMainLooper())
-    private val decoder = FrameDecoder()
+
     private var scanCallback: ScanCallback? = null
     private var link: BluetoothGatt? = null
     private var device: Device? = null
     private var tries = 0
     private var rx: BluetoothGattCharacteristic? = null
-    private var waiting: Block? = null
-    private var sent = false
-    private var response: Map<R, Double?>? = null
-    private var drive = Sensors()
-    private var battery = true
-    private var ready = false
-    private var stable = 0
-
+    private var writing = false
+    private var subscribed = false
     private fun uuid(n: Int) = UUID.fromString("6e40000$n-b5a3-f393-e0a9-e50e24dcca9e")
 
     private fun safe(action: () -> Unit) {
@@ -83,26 +66,24 @@ class Ble(
         runCatching { if (scan != null) adapter?.bluetoothLeScanner?.stopScan(scan) }
         runCatching { old?.disconnect() }
         runCatching { old?.close() }
-        waiting = null
         rx = null
-        ready = false
-        stable = 0
-        decoder.clear()
-        receive(null)
+        writing = false
+        subscribed = false
     }
 
     private fun fail(text: String) {
         clear()
         device = null
-        status(text)
+        emit("error",text)
     }
 
-    override fun stop() = fail(IDLE)
+    fun stop() { clear(); device=null }
 
     private fun lost() {
         val d = device ?: return
+        if (subscribed) return fail("Connection lost — Tap to scan")
         clear()
-        if (tries >= 3) {
+        if (tries >= 2) {
             fail("Connection lost")
             return
         }
@@ -115,7 +96,7 @@ class Ble(
         deadline.postDelayed({ lost() }, 10000)
     }
 
-    override fun scan() = safe {
+    fun scan() = safe {
         stop()
         found(emptyList())
         if (adapter == null) return@safe fail("BLE unavailable")
@@ -136,13 +117,14 @@ class Ble(
             }
         scanCallback = cb
         status("Scanning for devices…")
-        scanner.startScan(cb)
-        h.postDelayed({ stop() }, 15000)
+        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+        scanner.startScan(null, settings, cb)
+        h.postDelayed({ fail("Scan ended — Tap to scan") }, 20000)
     }
 
-    override fun connect(d: Device, plaintext: Boolean) {
+    fun connect(d: Device) {
         stop()
-        if (!LegacyOnly.accepts(plaintext)) return fail("Authentication required")
+
         device = d
         tries = 0
         begin(d)
@@ -150,7 +132,7 @@ class Ble(
 
     private fun begin(d: Device) = safe {
         if (adapter?.isEnabled != true) return@safe fail("Turn on Bluetooth")
-        battery = true
+
         status("Connecting to ${d.name}")
         timeout()
         link =
@@ -220,8 +202,9 @@ class Ble(
                     if (code != 0)
                         fail(if (auth(code)) "Authentication required" else "Subscription failed")
                     else {
-                        status("Checking telemetry…")
-                        poll(Block.DRIVE)
+                        deadline.removeCallbacksAndMessages(null)
+                        subscribed = true
+                        emit("ready", "")
                     }
                 }
 
@@ -234,8 +217,8 @@ class Ble(
                     if (auth(code)) fail("Authentication required")
                     else if (code != 0) lost()
                     else {
-                        sent = true
-                        finish()
+                        writing = false
+                        emit("sent", "")
                     }
                 }
 
@@ -253,80 +236,36 @@ class Ble(
             }
         }
 
-    private fun notification(g: BluetoothGatt, v: ByteArray) =
-        event(g) {
-            val b = waiting ?: return@event
-            log(v)
-            decoder.push(v, b).firstOrNull()?.let {
-                response = it
-                finish()
-            }
-        }
+    private fun notification(g:BluetoothGatt, v:ByteArray) = event(g) {
+        if (subscribed) emit("data", Base64.encodeToString(v, Base64.NO_WRAP))
+    }
 
-    private var cycleStarted = 0L
-
-    private fun poll(b: Block) = safe {
-        if (b == Block.DRIVE) cycleStarted = SystemClock.elapsedRealtime()
+    fun read(id:String) = safe {
         val g = link ?: return@safe
         val c = rx ?: return@safe
-        waiting = b
-        sent = false
-        response = null
-        decoder.clear()
-        val v = b.request()
-        val mode =
-            if (c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0)
-                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-            else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-        val ok =
-            if (Build.VERSION.SDK_INT >= 33)
-                g.writeCharacteristic(c, v, mode) == BluetoothStatusCodes.SUCCESS
-            else {
-                c.writeType = mode
-                c.value = v
-                g.writeCharacteristic(c)
-            }
-        if (!ok) return@safe lost()
-        deadline.removeCallbacksAndMessages(null)
-        deadline.postDelayed(
-            {
-                if (b == Block.BATTERY && sent) {
-                    battery = false
-                    waiting = null
-                    receive(drive)
-                    schedule()
-                } else if (!ready) fail("Telemetry unavailable") else lost()
-            },
-            if (b == Block.DRIVE) 1600L else 600L,
-        )
-    }
-
-    private fun schedule() {
-        // Only one outstanding read. Missed periods never create catch-up bursts.
-        val elapsed = SystemClock.elapsedRealtime() - cycleStarted
-        h.postDelayed({ poll(Block.DRIVE) }, (1000L / rate() - elapsed).coerceAtLeast(10L))
-    }
-
-    private fun finish() {
-        val m = response ?: return
-        val b = waiting ?: return
-        if (!sent) return
-        deadline.removeCallbacksAndMessages(null)
-        waiting = null
-        if (b == Block.DRIVE) {
-            if (m[R.SPEED] == null || m[R.SOC] == null) return fail("Telemetry unavailable")
-            if (!ready) {
-                ready = true
-                status("Connected (BLE) to ${device?.name}")
-            }
-            if (++stable >= 30) tries = 0
-            drive = Sensors(speed = m[R.SPEED], soc = m[R.SOC], frame = m[R.FRAME], odo = m[R.ODO])
-            if (battery) {
-                poll(Block.BATTERY)
-                return
-            }
-            receive(drive)
-        } else receive(drive.copy(voltage = m[R.VOLTAGE], current = m[R.CURRENT], bms = m[R.CELL]))
-        schedule()
+        if (writing || !subscribed) return@safe
+        val block = when(id) {
+            "drive" -> listOf(32,176,32)
+            "pack" -> listOf(34,49,10)
+            "alternate" -> listOf(34,48,12)
+            "body" -> listOf(32,62,2)
+            "range" -> listOf(32,37,2)
+            "cells" -> listOf(34,64,20)
+            else -> return@safe
+        }
+        val body = listOf(3,block[0],1,block[1],block[2])
+        val check = body.sum() xor 65535
+        val v = (listOf(85,170)+body+listOf(check,check shr 8)).map { it.toByte() }.toByteArray()
+        val mode = if (c.properties and 4 != 0) BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        writing = true
+        val ok = if (Build.VERSION.SDK_INT >= 33)
+            g.writeCharacteristic(c,v,mode) == BluetoothStatusCodes.SUCCESS
+        else {
+            c.writeType = mode
+            c.value = v
+            g.writeCharacteristic(c)
+        }
+        if (!ok) fail("Bluetooth write failed")
     }
 }

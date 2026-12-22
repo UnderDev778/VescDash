@@ -1,9 +1,0 @@
-.gradle/
-.idea/
-.kotlin/
-local.properties
-build/
-app/build/
-node_modules/
-dist/
-*.iml

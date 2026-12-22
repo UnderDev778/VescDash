@@ -6,7 +6,9 @@ export type Sample = {
   voltage: number;
   power: number;
   esc: number;
-  motor: number;
+  body: number;
+  bms2: number;
+  capacity: number;
   duty: number;
   throttle: number;
   cons: number;
@@ -101,7 +103,7 @@ const Scale = memo(function Scale({
                 fill="#999"
                 fontSize={r * (name === "CURRENT" ? 0.107 : 0.118)}
               >
-                {name === "POWER" ? val / 1000 + "k" : val}
+                {name === "POWER" ? fmt(val / 1000, 2) + "k" : fmt(val, 1)}
               </text>
             )}
           </g>
@@ -131,7 +133,13 @@ function Dial({
     temp = name === "TEMP",
     cons = name === "CONSUMP.",
     big = name === "SPEED",
-    a = start + sweep * Math.min(1, Math.max(0, (v - min) / (max - min))),
+    a =
+      start +
+      sweep *
+        Math.min(
+          1,
+          Math.max(0, ((Number.isFinite(v) ? v : 0) - min) / (max - min)),
+        ),
     n = ((max - min) / step) * sub;
   const text = (value: string, dy: number, size: number, dx = 0) => (
     <text x={r * dx} y={r * dy} fontSize={size * r}>
@@ -150,7 +158,12 @@ function Dial({
       {(battery || temp) &&
         Number.isFinite(v) &&
         Array.from(
-          { length: Math.floor((Math.min(100, Math.max(v, 0)) * n) / 100) + 1 },
+          {
+            length:
+              Math.floor(
+                (Math.min(max - min, Math.max(v - min, 0)) * n) / (max - min),
+              ) + 1,
+          },
           (_, i) => (
             <path
               key={i}
@@ -171,7 +184,7 @@ function Dial({
           ),
         )}
       <Scale {...{ r, name, min, max, step, sub, start, sweep }} />
-      {Number.isFinite(v) && (
+      {
         <g
           style={{
             transform: `rotate(${a}deg) scale(${r / 100})`,
@@ -185,7 +198,7 @@ function Dial({
             opacity=".84"
           />
         </g>
-      )}
+      }
       {battery ? (
         <>
           {text(name, -0.23, 0.116)}
@@ -202,7 +215,18 @@ function Dial({
         <>
           {text(name, temp ? -0.4 : cons ? -0.26 : -0.24, 0.119)}
           {temp && text(unit, -0.25, 0.115)}
-          {text(fmt(v, cons || big || name === "CURRENT" ? 1 : 0), 0.03, 0.303)}
+          {text(
+            fmt(
+              v,
+              name === "VOLTAGE"
+                ? 2
+                : cons || big || name === "CURRENT"
+                  ? 1
+                  : 0,
+            ),
+            0.03,
+            0.303,
+          )}
           {text(temp ? "°C" : unit, cons ? 0.29 : 0.284, 0.119)}
           {cons && (
             <>
@@ -215,23 +239,95 @@ function Dial({
     </g>
   );
 }
+export const metrics = {
+  current: ["CURRENT", "A", -60, 60, 12, "#f2cf46"],
+  duty: ["DUTY", "%", -100, 100, 8, "#b284ff"],
+  power: ["POWER", "W", -1000, 2000, 3, blue],
+  speed: ["SPEED", "KM/H", 0, 80, 8, blue],
+  soc: ["BATTERY", "KM", 0, 100, 10, "#18bb28"],
+  esc: ["TEMP", "ESC", 0, 100, 10, blue],
+  body: ["TEMP", "BODY", 0, 100, 10, blue],
+  cons: ["CONSUMP.", "WH/KM", -50, 50, 10, blue],
+  voltage: ["VOLTAGE", "V", 0, 60, 6, "#b284ff"],
+  bms: ["TEMP", "BMS", 0, 100, 10, blue],
+  bms2: ["TEMP", "BMS 2", 0, 100, 10, blue],
+  trip: ["TRIP", "KM", 0, 50, 5, blue],
+  range: ["RANGE", "KM", 0, 60, 6, "#18bb28"],
+  avg: ["AVERAGE", "WH/KM", 0, 50, 5, blue],
+  capacity: ["CHARGE", "AH", 0, 20, 5, blue],
+} as const;
+export type Metric = keyof typeof metrics;
+export type Config = {
+  key: Metric;
+  min: number;
+  max: number;
+  color: string;
+  hidden?: boolean;
+};
+export function config(key: Metric): Config {
+  const [, , min, max, , color] = metrics[key];
+  return { key, min, max, color };
+}
+const slots = [
+  [161, 175, 126, 61, 224, 6],
+  [509, 175, 126, 119, -224, 6],
+  [335, 150, 133, 127, 286, 4],
+  [265, 548, 231, 45, 270, 5],
+  [512, 550, 127, 45, 270, 5],
+  [161, 922, 126, 75, 225, 5],
+  [509, 922, 126, 105, -225, 5],
+  [335, 949, 133, 142, 256, 4],
+];
 export default function Cluster({
   s,
   miles,
   word,
   quick,
-  sensor,
-  duty,
+  dials,
+  peak,
 }: {
   s: Sample;
   miles: boolean;
   word: string;
-  quick: () => void;
-  sensor: string;
-  duty: boolean;
+  quick: (i: number) => void;
+  dials: Config[];
+  peak: number;
 }) {
-  const k = miles ? 0.621371 : 1,
-    track = fmt(s.throttle);
+  function dial(i: number) {
+    const { key, min, max, color, hidden } = dials[i];
+    if (hidden) return null;
+    const [x, y, r, start, sweep, sub] = slots[i];
+    const [name, u, , , ticks] = metrics[key];
+    const unit = miles ? u.replace("KM", "MI").replace("MI/H", "MPH") : u;
+    return (
+      <g
+        role="button"
+        aria-label={"Customize " + name + " " + unit}
+        style={{ cursor: "pointer" }}
+        onClick={() => quick(i)}
+      >
+        <Dial
+          {...{
+            x,
+            y,
+            r,
+            start,
+            sweep,
+            sub,
+            name,
+            unit,
+            min,
+            max,
+            color,
+            step: (max - min) / ticks,
+            v: s[key],
+            avg: s.avg,
+            range: s.range,
+          }}
+        />
+      </g>
+    );
+  }
   return (
     <svg
       className="cluster"
@@ -252,72 +348,11 @@ export default function Cluster({
           <stop offset="1" stopColor="#424242" />
         </linearGradient>
       </defs>
-      <Dial
-        x={161}
-        y={175}
-        r={126}
-        name="CURRENT"
-        unit="A"
-        min={-60}
-        max={60}
-        start={61}
-        sweep={224}
-        sub={6}
-        v={s.current}
-        color="#f2cf46"
-      />
-      <Dial
-        x={509}
-        y={175}
-        r={126}
-        name="DUTY"
-        unit="%"
-        min={-100}
-        step={25}
-        sub={6}
-        start={119}
-        sweep={-224}
-        v={duty ? s.duty : NaN}
-        color="#b284ff"
-      />
-      <Dial
-        x={335}
-        y={150}
-        r={133}
-        name="POWER"
-        unit="W"
-        start={127}
-        sweep={286}
-        max={3000}
-        step={1000}
-        sub={4}
-        v={s.power}
-      />
-      <Dial
-        x={265}
-        y={548}
-        r={231}
-        name="SPEED"
-        unit={miles ? "MPH" : "KM/H"}
-        max={miles ? 50 : 80}
-        step={10}
-        sub={miles ? 8 : 5}
-        start={45}
-        sweep={270}
-        v={s.speed * k}
-      />
-      <Dial
-        x={512}
-        y={550}
-        r={127}
-        name="BATTERY"
-        unit={miles ? "MI" : "KM"}
-        start={45}
-        sweep={270}
-        v={s.soc}
-        range={s.range}
-        color="#18bb28"
-      />
+      {dial(0)}
+      {dial(1)}
+      {dial(2)}
+      {dial(3)}
+      {dial(4)}
       {word === "VESC" ? (
         <g transform="translate(490 352) scale(.96)" fill="#858585">
           <path d="M0 13L5 3H10L14 12L20 0H27L16 24H12L7 13Z M29 5H35L41 17L47 5H67V9H51V12H65V15H51V17H67V21H46V15L43 21H38Z M70 5H86V9H72V11H84L87 14V18L84 21H68V17H82V15H70L67 12V8Z M91 5H104V9H93V17H104V21H91L88 18V8Z" />
@@ -331,8 +366,8 @@ export default function Cluster({
         role="button"
         aria-label="Gauge settings"
         tabIndex={0}
-        onClick={quick}
-        onKeyDown={(e) => e.key === "Enter" && quick()}
+        onClick={() => quick(3)}
+        onKeyDown={(e) => e.key === "Enter" && quick(3)}
         style={{ cursor: "pointer", color: "#aaa" }}
         transform="translate(88 726)"
       >
@@ -347,35 +382,15 @@ export default function Cluster({
         strokeWidth="4"
         strokeLinecap="round"
       />
-      <text x="538" y="743" fontSize="21">
-        {track}
-        {track !== "--" ? "%" : ""}
+      <text x="538" y="722" fontSize="14" fill="#999">
+        TOP SPEED
       </text>
-      <Dial x={161} y={922} r={126} name="TEMP" unit="ESC" v={s.esc} />
-      <Dial
-        x={509}
-        y={922}
-        r={126}
-        name="TEMP"
-        unit={sensor === "BMS" ? "BMS" : "MOTOR"}
-        start={105}
-        sweep={-225}
-        v={sensor === "BMS" ? s.bms : sensor === "Motor" ? s.motor : NaN}
-      />
-      <Dial
-        x={335}
-        y={949}
-        r={133}
-        name="CONSUMP."
-        unit={miles ? "WH/MI" : "WH/KM"}
-        min={-50}
-        max={50}
-        start={142}
-        sweep={256}
-        sub={4}
-        v={s.cons / k}
-        avg={s.avg / k}
-      />
+      <text x="538" y="746" fontSize="24">
+        {peak > 0 ? fmt(peak, 1) : "--"}
+      </text>
+      {dial(5)}
+      {dial(6)}
+      {dial(7)}
     </svg>
   );
 }

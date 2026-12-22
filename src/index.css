@@ -70,7 +70,7 @@ aside {
 }
 aside button {
   width: 6.6cqw;
-  height: 4.1cqw;
+  height: 5.6cqw;
   display: grid;
   place-items: center;
 }
@@ -219,4 +219,88 @@ article svg {
 }
 article {
   scrollbar-color: #606060 #303030;
+}
+main {
+  width: min(100vw, 50.53dvh);
+}
+article {
+  padding: 4cqw 4.7cqw;
+  color: #bbb;
+  font-size: 4.15cqw;
+}
+article:not(.overlay article) {
+  padding-right: 7cqw;
+}
+h2 {
+  font-size: 5.6cqw;
+  color: #e67a2e;
+  margin: 0;
+}
+label {
+  min-height: 11.2cqw;
+}
+article button,
+select {
+  background: transparent;
+  color: #e67a2e;
+  border: none;
+  padding: 1.5cqw 0;
+}
+select {
+  max-width: 60%;
+  text-align: right;
+}
+option {
+  background: #303030;
+}
+.actions {
+  gap: 5cqw;
+  font-size: 3.8cqw;
+  letter-spacing: 0.12cqw;
+  padding: 2cqw 3cqw;
+}
+article .status {
+  color: #bbb;
+  text-align: left;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+article p {
+  font-size: 3.45cqw;
+}
+article svg {
+  height: 21cqw;
+  margin: 1.5cqw 0;
+}
+input[type="color"] {
+  padding: 0;
+  height: 6cqw;
+}
+.overlay {
+  z-index: 4;
+}
+.overlay button {
+  margin: 0;
+}
+aside {
+  z-index: 2;
+}
+.lcd {
+  pointer-events: none;
+}
+footer button:nth-child(2) {
+  padding: 0 1cqw;
+  line-height: 1.15;
+  overflow: hidden;
+}
+footer button:last-child {
+  line-height: 0.9;
+}
+footer button:last-child svg {
+  width: 7cqw;
+}
+@media (max-aspect-ratio: 1/2) {
+  main {
+    grid-template-rows: 14cqw 1fr 12cqw 11cqw;
+  }
 }
